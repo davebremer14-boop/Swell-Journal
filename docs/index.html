@@ -39,6 +39,12 @@
 .thumbs a,.thumbs span{display:block;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--bg);border:1px solid var(--line)}
 .thumbs img{width:100%;height:100%;object-fit:cover;display:block}
 .who{font-weight:600;color:var(--ink)}
+.picbtns{display:flex;gap:8px;flex-wrap:wrap}
+.picbtn{display:inline-flex;align-items:center;gap:6px;cursor:pointer;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--bg) 85%,transparent);font:500 15px var(--body);color:var(--ink);text-transform:none;letter-spacing:0}
+.picbtn svg{width:18px;height:18px}
+.thumbs span{position:relative}
+.thumbs .rm{position:absolute;top:2px;right:2px;width:24px;height:24px;border-radius:50%;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:14px;line-height:24px;padding:0;cursor:pointer}
+.thumbs .wait{position:absolute;inset:auto 0 0 0;background:rgba(0,0,0,.55);color:#fff;font-size:10px;text-align:center;padding:2px}
 /* background photo: fixed layer behind everything, dimmed so cards and header stay readable */
 body::before{content:"";position:fixed;inset:0;z-index:-2;background:url(gorilla.jpg) 0 0/120px auto repeat}
 body::after{content:"";position:fixed;inset:0;z-index:-1;background:color-mix(in srgb,var(--bg) 35%,transparent)}
@@ -198,7 +204,10 @@ details summary{cursor:pointer;font-weight:600;color:var(--accent)}
         <div class="field" id="narcBox" hidden><label for="narcNote">Comment</label><textarea id="narcNote" placeholder="What, how much, how it went"></textarea></div>
       </div>
       <div class="field"><label for="photos">Photos <span style="text-transform:none;letter-spacing:0;font-weight:400">(optional – you can add more later from Sessions)</span></label>
-        <input id="photos" type="file" accept="image/*" multiple>
+        <div class="picbtns">
+          <label class="picbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Take photo<input type="file" accept="image/*" capture="environment" data-newpics hidden></label>
+          <label class="picbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>From gallery<input type="file" accept="image/*" multiple data-newpics hidden></label>
+        </div>
         <div class="thumbs" id="photoPrev"></div></div>
       <button class="primary" id="save" type="submit">Save session</button>
       <div class="msg" id="msg" role="status"></div>
@@ -349,7 +358,7 @@ function resetForm(){
   $("#notes").value="";
   state.lefts={stars:0,na:false,size:"",types:[],other:""};state.rights={stars:0,na:false,size:"",types:[],other:""};
   document.querySelectorAll(".othertxt").forEach(i=>i.value="");$("#otherName").value="";
-  const ph=$("#photos");if(ph){ph.value="";$("#photoPrev").textContent="";}
+  newPics=[];drawNewPics();
   $("#beers").value="0";narc=false;$("#narcNote").value="";drawNarc();
   drawSides();
 }
@@ -393,15 +402,34 @@ let queue=[];try{queue=JSON.parse(localStorage.getItem(Q_KEY)||"[]")}catch(e){}
 const saveQ=()=>{try{localStorage.setItem(Q_KEY,JSON.stringify(queue))}catch(e){}};
 let sheetSessions=[], sessions=[];
 const NAME_KEY="swelljournal.name";
+const thumbSrc=fid=>(window.__thumbs&&window.__thumbs[fid])||"https://drive.google.com/thumbnail?id="+encodeURIComponent(fid)+"&sz=w400";
 async function shrink(file){
   const max=1600;let bmp=null;try{bmp=await createImageBitmap(file)}catch(e){}
   if(!bmp){return await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(",")[1]);r.onerror=rej;r.readAsDataURL(file)})}
   const k=Math.min(1,max/Math.max(bmp.width,bmp.height));const c=document.createElement("canvas");c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
   c.getContext("2d").drawImage(bmp,0,0,c.width,c.height);return c.toDataURL("image/jpeg",0.82).split(",")[1];}
-async function uploadPhotos(id,files,progress){
-  let ok=0,failed=0;
-  for(let i=0;i<files.length;i++){progress&&progress(`Uploading photo ${i+1} of ${files.length}…`);
-    try{const data=await shrink(files[i]);await api("photo",{id,name:(files[i].name||"photo").replace(/\.[^.]+$/,"")+".jpg",mime:"image/jpeg",data});ok++;}catch(e){failed++;}}
+/* Photos wait in this phone's storage until their session is in the sheet, then upload one by one. */
+const PDB=(()=>{let dbp=null;const open=()=>dbp||(dbp=new Promise((res,rej)=>{const r=indexedDB.open("swelljournal",1);
+  r.onupgradeneeded=()=>r.result.createObjectStore("photos",{keyPath:"key"});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);}));
+  const tx=async(mode,fn)=>{const db=await open();return new Promise((res,rej)=>{const t=db.transaction("photos",mode);const st=t.objectStore("photos");const out=fn(st);t.oncomplete=()=>res(out&&out.result!==undefined?out.result:out);t.onerror=()=>rej(t.error);});};
+  const mem=new Map();const safe=(f,g)=>async(...x)=>{try{return await f(...x)}catch(e){return g(...x)}}; // fall back to memory if storage is blocked
+  return {put:safe(v=>tx("readwrite",st=>st.put(v)),v=>{mem.set(v.key,v)}),del:safe(k=>tx("readwrite",st=>st.delete(k)),k=>{mem.delete(k)}),all:safe(()=>tx("readonly",st=>st.getAll()),()=>[...mem.values()])};})();
+let photoQueue=[];
+async function refreshPhotoQueue(){try{photoQueue=await PDB.all()}catch(e){photoQueue=[]}}
+async function queuePhotos(sessionId,files,progress){
+  let n=0;for(const f of files){progress&&progress(`Preparing photo ${++n} of ${files.length}…`);
+    const data=await shrink(f);const base=(f.name&&!/^image\.(jpe?g|png|heic)$/i.test(f.name)?f.name:"photo").replace(/\.[^.]+$/,"");
+    await PDB.put({key:newId(),sessionId,name:base+".jpg",data,added:Date.now()});}
+  await refreshPhotoQueue();}
+let photosBusy=false;
+async function flushPhotos(progress){
+  if(photosBusy)return {ok:0,failed:0};photosBusy=true;let ok=0,failed=0;
+  try{await refreshPhotoQueue();const inSheet=new Set(sheetSessions.map(s=>s.id));const waitingRows=new Set(queue.map(q=>q.id));
+    const todo=photoQueue.filter(p=>!waitingRows.has(p.sessionId));
+    for(let i=0;i<todo.length;i++){const p=todo[i];progress&&progress(`Uploading photo ${i+1} of ${todo.length}…`);
+      try{await api("photo",{id:p.sessionId,name:p.name,mime:"image/jpeg",data:p.data});await PDB.del(p.key);ok++;}
+      catch(e){failed++;if(/not_configured|Failed to fetch|NetworkError|Load failed/i.test(String(e&&e.message)))break;}}
+    await refreshPhotoQueue();}finally{photosBusy=false}
   return {ok,failed};}
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const msg=(t,cls)=>{const m=$("#msg");m.textContent=t;m.className="msg "+(cls||"")};
@@ -491,19 +519,20 @@ $("#form").addEventListener("submit",async e=>{
     debrief:{beers:+$("#beers").value,narcotics:narc,comment:narc?$("#narcNote").value.trim():""},
     notes:$("#notes").value.trim(),entrant:who
   };
-  const pics=[...$("#photos").files];
+  const pics=newPics.slice();
   const id=newId();queue.push({id,doc});saveQ();
   try{localStorage.setItem("surflog.spot",sp.id)}catch(e){}
+  $("#save").disabled=true;
+  if(pics.length)await queuePhotos(id,pics,t=>msg(t,""));
   resetForm();merge();
-  $("#save").disabled=true;msg(`Sending ${sp.name}, ${fmtDate(doc.date)} to your Swell journal…`,"");
-  const err=await flushQueue();$("#save").disabled=false;
-  if(err)msg(`Saved on this phone, but not in your Swell journal yet. ${errMsg(err)} It'll retry next time you open the app, or tap Retry on the Sessions tab.`,"err");
-  else{
-    if(pics.length){const r=await uploadPhotos(id,pics,t=>msg(`Added ${sp.name}. ${t}`,""));
-      msg(`Added ${sp.name}, ${fmtDate(doc.date)} to your Swell journal${r.ok?` with ${r.ok} photo${r.ok>1?"s":""}`:""}.${r.failed?` ${r.failed} photo${r.failed>1?"s":""} didn't upload – add them again from the Sessions tab.`:""} Conditions fill in automatically within a few hours.`,r.failed?"err":"ok");}
-    else msg(`Added ${sp.name}, ${fmtDate(doc.date)} to your Swell journal. Conditions fill in automatically within a few hours.`,"ok");
-    loadSheet();}
-  if(err&&pics.length)msg(`Saved on this phone, but not in your Swell journal yet, so the photos weren't sent. ${errMsg(err)} Add the photos from the Sessions tab once it's uploaded.`,"err");
+  msg(`Sending ${sp.name}, ${fmtDate(doc.date)} to your Swell journal…`,"");
+  const err=await flushQueue();
+  if(err){$("#save").disabled=false;msg(`Saved on this phone${pics.length?` with ${pics.length} photo${pics.length>1?"s":""}`:""}, but not in your Swell journal yet. ${errMsg(err)} Everything uploads automatically next time you open the app with signal, or tap Retry on the Sessions tab.`,"err");return;}
+  await loadSheet();
+  const r=pics.length?await flushPhotos(t=>msg(`Added ${sp.name}. ${t}`,"")):{ok:0,failed:0};
+  $("#save").disabled=false;
+  msg(`Added ${sp.name}, ${fmtDate(doc.date)} to your Swell journal${r.ok?` with ${r.ok} photo${r.ok>1?"s":""}`:""}.${r.failed?` ${r.failed} photo${r.failed>1?"s are":" is"} still waiting and will upload automatically.`:""} Conditions fill in automatically within a few hours.`,r.failed?"err":"ok");
+  if(r.ok)loadSheet();
 });
 
 /* ---------- Render ---------- */
@@ -545,8 +574,9 @@ function render(){
       ${condHtml}
       ${s.notes?`<div class="notes">${esc(s.notes)}</div>`:""}
       ${s.debrief?`<div class="notes">Debrief: ${esc(s.debrief.beers)} beer${s.debrief.beers==1?"":"s"}${s.debrief.narcotics?" · narcotics"+(s.debrief.comment?": "+esc(s.debrief.comment):""):""}</div>`:""}
-      ${s.photos&&s.photos.length?`<div class="thumbs">${s.photos.map(u=>{const m=u.match(/\/d\/([\w-]+)/);const fid=m?m[1]:"";return fid?`<a href="https://drive.google.com/file/d/${esc(fid)}/view" target="_blank" rel="noopener"><img loading="lazy" alt="Session photo" src="https://drive.google.com/thumbnail?id=${esc(fid)}&sz=w400"></a>`:""}).join("")}</div>`:""}
-      ${s.sheetRow?`<div class="actions"><label class="ghost" style="display:inline-flex;align-items:center;cursor:pointer;text-transform:none;letter-spacing:0;font-size:15px;font-weight:400;color:var(--ink)">Add photos<input type="file" accept="image/*" multiple data-photos="${esc(s.id)}" hidden></label></div>`:""}
+      ${s.photos&&s.photos.length?`<div class="thumbs">${s.photos.map(u=>{const m=u.match(/\/d\/([\w-]+)/);const fid=m?m[1]:"";return fid?`<a href="https://drive.google.com/file/d/${esc(fid)}/view" target="_blank" rel="noopener"><img loading="lazy" alt="Session photo" src="${thumbSrc(fid)}"></a>`:""}).join("")}</div>`:""}
+      ${(()=>{const w=photoQueue.filter(p=>p.sessionId===s.id);return w.length?`<div class="thumbs">${w.map(p=>`<span><img alt="" src="data:image/jpeg;base64,${p.data}"><span class="wait">waiting to upload</span></span>`).join("")}</div>`:""})()}
+      <div class="actions"><div class="picbtns"><label class="picbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Take photo<input type="file" accept="image/*" capture="environment" data-photos="${esc(s.id)}" hidden></label><label class="picbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>From gallery<input type="file" accept="image/*" multiple data-photos="${esc(s.id)}" hidden></label></div></div>
       ${s.sheetRow?'':'<div class="actions"><span class="sub" style="margin-right:auto">Not in your Swell journal yet</span><button class="ghost" type="button" data-push="1">Retry</button></div>'}
     </article>`}).join("");
   renderInsights();
@@ -554,7 +584,7 @@ function render(){
 $("#list").addEventListener("click",async e=>{
   const b=e.target.closest("button[data-push]");if(!b)return;b.disabled=true;b.textContent="Sending…";
   const err=await flushQueue();const st=$("#sheetmsg");
-  if(err){st.textContent=errMsg(err);st.className="msg err";b.disabled=false;b.textContent="Retry";}else loadSheet();
+  if(err){st.textContent=errMsg(err);st.className="msg err";b.disabled=false;b.textContent="Retry";}else{await loadSheet();const r=await flushPhotos();if(r.ok)loadSheet();}
 });
 
 /* ---------- Insights ---------- */
@@ -621,13 +651,18 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   $("#enter").addEventListener("click",hide);$("#enter").focus({preventScroll:true});})();
 $("#sheetrefresh").onclick=()=>loadSheet();
 try{$("#entrant").value=localStorage.getItem(NAME_KEY)||""}catch(e){}
-$("#photos").addEventListener("change",()=>{const pv=$("#photoPrev");pv.textContent="";
-  [...$("#photos").files].forEach(f=>{const sp=document.createElement("span");const im=document.createElement("img");im.alt="";im.src=URL.createObjectURL(f);sp.append(im);pv.append(sp);});});
+var newPics=[];
+function drawNewPics(){const pv=$("#photoPrev");pv.textContent="";
+  newPics.forEach((f,i)=>{const sp=document.createElement("span");const im=document.createElement("img");im.alt="";im.src=URL.createObjectURL(f);
+    const x=document.createElement("button");x.type="button";x.className="rm";x.textContent="×";x.setAttribute("aria-label","Remove photo");x.onclick=()=>{newPics.splice(i,1);drawNewPics();};
+    sp.append(im,x);pv.append(sp);});}
+document.querySelectorAll("input[data-newpics]").forEach(inp=>inp.addEventListener("change",()=>{newPics.push(...inp.files);inp.value="";drawNewPics();}));
 $("#list").addEventListener("change",async e=>{const inp=e.target.closest("input[data-photos]");if(!inp||!inp.files.length)return;
-  const st=$("#sheetmsg");const files=[...inp.files];
-  const r=await uploadPhotos(inp.dataset.photos,files,t=>{st.textContent=t;st.className="msg"});
-  inp.value="";await loadSheet();
-  st.textContent=r.failed?`${r.ok} uploaded, ${r.failed} failed – check your connection and try again.`:`Added ${r.ok} photo${r.ok>1?"s":""}.`;st.className="msg "+(r.failed?"err":"ok");});
+  const st=$("#sheetmsg");const files=[...inp.files];inp.value="";
+  await queuePhotos(inp.dataset.photos,files,t=>{st.textContent=t;st.className="msg"});render();
+  const r=await flushPhotos(t=>{st.textContent=t;st.className="msg"});
+  if(r.ok)await loadSheet();
+  st.textContent=r.failed||(!r.ok&&files.length)?`Photos saved on this phone and waiting to upload – they'll go automatically when there's signal.`:`Added ${r.ok} photo${r.ok>1?"s":""}.`;st.className="msg "+(r.failed?"err":"ok");});
 $("#cfgUrl").value=cfg.url;$("#cfgKey").value=cfg.key;
 if(REPO_CFG)$("#cfgNote").textContent="Already connected through the app's config.js, so there's nothing to set up here. Only change these to use a different sheet on this phone.";
 $("#cfgSave").onclick=async()=>{
@@ -638,7 +673,7 @@ $("#cfgSave").onclick=async()=>{
   try{const j=await api("ping");m.textContent="Connected to "+(j.sheet||"your sheet")+".";m.className="msg ok";await flushQueue();loadSheet();}
   catch(e){m.textContent=errMsg(e);m.className="msg err";}
 };
-(async()=>{await flushQueue();loadSheet();})();
+(async()=>{await refreshPhotoQueue();await flushQueue();await loadSheet();const r=await flushPhotos();if(r.ok)loadSheet();})();
 const h=location.hash.slice(1);if(["sessions","insights"].includes(h))document.querySelector(`nav button[data-v="${h}"]`).click();
 </script>
 </body>
