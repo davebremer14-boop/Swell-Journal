@@ -47,7 +47,7 @@ AODN THREDDS (DoT wave buoys) · DoT tide tables (Tides tab) · BOM observations
 
 "Anyone" is needed so your phone can reach the web app without a Google sign-in. Every request must also carry the app key, so without the key nobody can read or add rows.
 
-If you change `Code.gs` later, go to **Deploy → Manage deployments → Edit → Version: New version** so the URL stays the same.
+If you change `Code.gs` later, go to **Deploy → Manage deployments → Edit → Version: New version** so the URL stays the same. If the new code needs new permissions (photos need Google Drive), run any function once in the editor first, e.g. `setupWebApp`, and click Allow.
 
 ### 3. Host the phone app
 
@@ -66,6 +66,8 @@ If you change `Code.gs` later, go to **Deploy → Manage deployments → Edit �
   - **Tide** (m above Chart Datum / LAT, rising or falling, low/mid/high) from the DoT predictions in the **Tides** tab.
   - **Swell** (Hs, Hmax, Tp, direction, average wave energy and power) from the nearest DoT buoy on AODN THREDDS. The live feed is patchy, so if nothing falls within ±3 h it waits up to 36 h before settling for the nearest reading within 12 h.
   - **Wind** (average, gust, direction it blows from) from BOM station observations. BOM only keeps about 72 h; if it misses that or blocks Google's servers, it uses Open-Meteo model wind and labels it "– model".
+- **Names:** each phone asks for the surfer's name once and remembers it. It goes in column AJ and shows on every session card.
+- **Photos:** use **Take photo** (opens the camera) or **From gallery** (pick one or several) when you log a session, or later on any session card. Photos taken with no signal are kept on the phone and upload automatically once the session is in the sheet. Each photo is shrunk to about 1600 px, saved to a Google Drive folder called **Swell Journal photos** (in the Drive of whoever deployed the script), and added to column AK as clickable links (Photo 1, Photo 2, …). If you used an earlier version, run `tidyPhotoLinks` once to convert old plain links. Photos are shared as "anyone with the link can view" so the app can show thumbnails; set `PHOTOS_LINK_SHARED = false` in `Code.gs` to keep them private, in which case the app shows links but no thumbnails for people without access.
 - **Your own rows are safe:** the script only writes into empty cells of rows the app added (rows with a session ID in column Z). Rows you type yourself are never touched.
 
 ### Sheet columns
@@ -85,6 +87,8 @@ If you change `Code.gs` later, go to **Deploy → Manage deployments → Edit �
 | AA–AE | buoy swell/total Hs and Tp, raw buoy readings |
 | AF | app data used by the script (don't edit) |
 | AG–AI | beers, narcotics (Yes/No), narcotics comment |
+| AJ | entrant (who logged the session) |
+| AK | photos: clickable Photo 1, Photo 2, … links to Google Drive |
 
 Wave energy is E = ρgHs²/16 and wave power is P = ρg²Hs²Te/64π, with Te ≈ 0.9·Tp, ρ = 1025 kg/m³ and g = 9.81 m/s². Both are averaged over the buoy readings in the session window.
 
