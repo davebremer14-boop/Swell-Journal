@@ -19,6 +19,7 @@ AODN THREDDS (DoT wave buoys) · DoT tide tables (Tides tab) · BOM observations
 
 | Path | What it is |
 |---|---|
+| `docs/config.js` | Your sheet's web app URL and app key, so every phone connects without setup. |
 | `docs/index.html` | The phone app: one self-contained page. Log, Sessions and Insights tabs, splash page, settings. |
 | `docs/*.jpg`, `docs/icon-*.png`, `docs/manifest.webmanifest` | Splash photo, background tile and home-screen icon. |
 | `apps-script/Code.gs` | The sheet's backend: the web app the phone talks to (`doPost`), plus the hourly auto-fill (`fillConditions`). |
@@ -53,9 +54,10 @@ If you change `Code.gs` later, go to **Deploy → Manage deployments → Edit �
 1. Push this repo to GitHub.
 2. Go to **Settings → Pages → Build and deployment**, set **Source: Deploy from a branch**, **Branch: `main`**, **Folder: `/docs`**.
 3. After a minute the app is live at `https://<you>.github.io/<repo>/`.
-4. Open it on your phone and go to **Insights → Settings**.
-5. Paste the **web app URL** and the **app key**, then tap **Save and test**. It should say "Connected to …".
-6. Add it to your home screen: Share → Add to Home Screen.
+4. Open `docs/config.js` in the repo (pencil icon to edit), paste the **web app URL** and **app key** between the quotes, and commit. Every phone that opens the app is then connected automatically, with no setup.
+5. Add it to your home screen: Share → Add to Home Screen.
+
+`config.js` is public along with the rest of the site, so anyone who finds the address can add and read sessions. If you'd rather keep that private, leave `config.js` blank and enter the URL and key on each phone under **Insights → Settings** instead (stored on that phone only).
 
 ## How it behaves
 
