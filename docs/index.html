@@ -35,6 +35,10 @@
 }
 *{box-sizing:border-box}
 [hidden]{display:none!important}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:6px}
+.thumbs a,.thumbs span{display:block;aspect-ratio:1;border-radius:8px;overflow:hidden;background:var(--bg);border:1px solid var(--line)}
+.thumbs img{width:100%;height:100%;object-fit:cover;display:block}
+.who{font-weight:600;color:var(--ink)}
 /* background photo: fixed layer behind everything, dimmed so cards and header stay readable */
 body::before{content:"";position:fixed;inset:0;z-index:-2;background:url(gorilla.jpg) 0 0/120px auto repeat}
 body::after{content:"";position:fixed;inset:0;z-index:-1;background:color-mix(in srgb,var(--bg) 35%,transparent)}
@@ -143,6 +147,10 @@ details summary{cursor:pointer;font-weight:600;color:var(--accent)}
   <section class="view on" id="v-log" aria-label="Log a session">
     <form class="card" id="form" novalidate>
       <div class="field">
+        <label for="entrant">Your name</label>
+        <input id="entrant" type="text" autocomplete="name" placeholder="Who surfed?">
+      </div>
+      <div class="field">
         <label for="spot">Spot</label>
         <select id="spot" required></select>
       </div>
@@ -189,6 +197,9 @@ details summary{cursor:pointer;font-weight:600;color:var(--accent)}
         </div>
         <div class="field" id="narcBox" hidden><label for="narcNote">Comment</label><textarea id="narcNote" placeholder="What, how much, how it went"></textarea></div>
       </div>
+      <div class="field"><label for="photos">Photos <span style="text-transform:none;letter-spacing:0;font-weight:400">(optional – you can add more later from Sessions)</span></label>
+        <input id="photos" type="file" accept="image/*" multiple>
+        <div class="thumbs" id="photoPrev"></div></div>
       <button class="primary" id="save" type="submit">Save session</button>
       <div class="msg" id="msg" role="status"></div>
     </form>
@@ -338,6 +349,7 @@ function resetForm(){
   $("#notes").value="";
   state.lefts={stars:0,na:false,size:"",types:[],other:""};state.rights={stars:0,na:false,size:"",types:[],other:""};
   document.querySelectorAll(".othertxt").forEach(i=>i.value="");$("#otherName").value="";
+  const ph=$("#photos");if(ph){ph.value="";$("#photoPrev").textContent="";}
   $("#beers").value="0";narc=false;$("#narcNote").value="";drawNarc();
   drawSides();
 }
@@ -380,6 +392,17 @@ try{const saved=JSON.parse(localStorage.getItem(CFG_KEY)||"{}");if(saved.url)cfg
 let queue=[];try{queue=JSON.parse(localStorage.getItem(Q_KEY)||"[]")}catch(e){}
 const saveQ=()=>{try{localStorage.setItem(Q_KEY,JSON.stringify(queue))}catch(e){}};
 let sheetSessions=[], sessions=[];
+const NAME_KEY="swelljournal.name";
+async function shrink(file){
+  const max=1600;let bmp=null;try{bmp=await createImageBitmap(file)}catch(e){}
+  if(!bmp){return await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(",")[1]);r.onerror=rej;r.readAsDataURL(file)})}
+  const k=Math.min(1,max/Math.max(bmp.width,bmp.height));const c=document.createElement("canvas");c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);
+  c.getContext("2d").drawImage(bmp,0,0,c.width,c.height);return c.toDataURL("image/jpeg",0.82).split(",")[1];}
+async function uploadPhotos(id,files,progress){
+  let ok=0,failed=0;
+  for(let i=0;i<files.length;i++){progress&&progress(`Uploading photo ${i+1} of ${files.length}…`);
+    try{const data=await shrink(files[i]);await api("photo",{id,name:(files[i].name||"photo").replace(/\.[^.]+$/,"")+".jpg",mime:"image/jpeg",data});ok++;}catch(e){failed++;}}
+  return {ok,failed};}
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const msg=(t,cls)=>{const m=$("#msg");m.textContent=t;m.className="msg "+(cls||"")};
 const errMsg=e=>{const c=String(e&&e.message||e);
@@ -395,10 +418,10 @@ async function api(action,payload){
 const pad2=n=>String(n).padStart(2,"0");
 function sheetRowFor(id,d){
   const [y,m,dd]=d.date.split("-");const [h,mi]=d.start.split(":").map(Number);const end=h*60+mi+Math.round(d.hours*60);
-  const row=Array(35).fill("");
+  const row=Array(37).fill("");
   row[0]=`'${+dd}/${+m}/${y.slice(2)}`;row[1]=d.spot;row[2]=`${pad2(h)}${pad2(mi)}-${pad2(Math.floor(end/60)%24)}${pad2(end%60)}`;
   row[9]=d.notes||"";row[11]=d.lefts.na?"N/A":d.lefts.stars;row[12]=d.lefts.type||"";row[13]=d.rights.na?"N/A":d.rights.stars;row[14]=d.rights.type||"";
-  row[25]=id;
+  row[25]=id;row[35]=d.entrant||"";
   if(d.debrief){row[32]=d.debrief.beers;row[33]=d.debrief.narcotics?"Yes":"No";row[34]=d.debrief.comment||"";}
   row[31]=JSON.stringify({v:1,id,spotId:d.spotId,lat:d.lat,lon:d.lon,facing:d.facing,tide:d.tideStation,buoy:d.buoy,bomId:d.bomId,bomName:d.bomName,date:d.date,start:d.start,hours:d.hours});
   return row;}
@@ -427,6 +450,7 @@ function fromRow(row){
   return {id:row[25],spot:String(row[1]||"").trim(),spotId:meta.spotId||"",buoy:meta.buoy||"",date:meta.date||"",start:meta.start||"",hours:meta.hours||"",
     lefts:parseSide(row[11],row[12]),rights:parseSide(row[13],row[14]),notes:row[9]||"",
     debrief:(row[32]!==""&&row[32]!=null)||row[33]?{beers:num(row[32])||0,narcotics:String(row[33]).toLowerCase()==="yes",comment:row[34]||""}:null,
+    entrant:row[35]||"",photos:String(row[36]||"").split(/\s+/).filter(u=>/^https:\/\/drive\.google\.com\//.test(u)),
     cond,status:cond?(hasW&&hasT&&hasWd?"enriched":"partial"):"pending",sheetRow:true};}
 function merge(){
   const ids=new Set(sheetSessions.map(s=>s.id));
@@ -452,6 +476,9 @@ $("#form").addEventListener("submit",async e=>{
   if(spotSel.value==="__other"){const nm=$("#otherName").value.trim();if(!nm){msg("Type the spot name.","err");$("#otherName").focus();return}
     const d=REGION_DEFAULT[$("#otherRegion").value];sp={id:"custom-"+nm.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,""),name:nm,region:d[0],lat:d[1],lon:d[2],facing:d[3],tide:d[4],buoy:BUOY[d[5]],bom:d[6],bomName:BOM[d[6]],custom:true};}
   const L=state.lefts,R=state.rights;
+  const who=$("#entrant").value.trim();
+  if(!who){msg("Add your name.","err");$("#entrant").focus();return}
+  try{localStorage.setItem(NAME_KEY,who)}catch(e){}
   if(!sp){msg("Pick a spot.","err");return}
   if(!$("#date").value||!$("#start").value){msg("Add the date and start time.","err");return}
   if(!(L.na||L.stars)||!(R.na||R.stars)){msg("Score the lefts and the rights out of 10, or mark either as N/A.","err");return}
@@ -462,15 +489,21 @@ $("#form").addEventListener("submit",async e=>{
     lefts:L.na?{na:true,stars:null,size:"",types:[],other:"",type:""}:{na:false,stars:L.stars,size:L.size,types:[...L.types],other:L.types.includes("Other")?L.other:"",type:sideText(L)},
     rights:R.na?{na:true,stars:null,size:"",types:[],other:"",type:""}:{na:false,stars:R.stars,size:R.size,types:[...R.types],other:R.types.includes("Other")?R.other:"",type:sideText(R)},
     debrief:{beers:+$("#beers").value,narcotics:narc,comment:narc?$("#narcNote").value.trim():""},
-    notes:$("#notes").value.trim()
+    notes:$("#notes").value.trim(),entrant:who
   };
+  const pics=[...$("#photos").files];
   const id=newId();queue.push({id,doc});saveQ();
   try{localStorage.setItem("surflog.spot",sp.id)}catch(e){}
   resetForm();merge();
   $("#save").disabled=true;msg(`Sending ${sp.name}, ${fmtDate(doc.date)} to your Swell journal…`,"");
   const err=await flushQueue();$("#save").disabled=false;
   if(err)msg(`Saved on this phone, but not in your Swell journal yet. ${errMsg(err)} It'll retry next time you open the app, or tap Retry on the Sessions tab.`,"err");
-  else{msg(`Added ${sp.name}, ${fmtDate(doc.date)} to your Swell journal. Conditions fill in automatically within a few hours.`,"ok");loadSheet();}
+  else{
+    if(pics.length){const r=await uploadPhotos(id,pics,t=>msg(`Added ${sp.name}. ${t}`,""));
+      msg(`Added ${sp.name}, ${fmtDate(doc.date)} to your Swell journal${r.ok?` with ${r.ok} photo${r.ok>1?"s":""}`:""}.${r.failed?` ${r.failed} photo${r.failed>1?"s":""} didn't upload – add them again from the Sessions tab.`:""} Conditions fill in automatically within a few hours.`,r.failed?"err":"ok");}
+    else msg(`Added ${sp.name}, ${fmtDate(doc.date)} to your Swell journal. Conditions fill in automatically within a few hours.`,"ok");
+    loadSheet();}
+  if(err&&pics.length)msg(`Saved on this phone, but not in your Swell journal yet, so the photos weren't sent. ${errMsg(err)} Add the photos from the Sessions tab once it's uploaded.`,"err");
 });
 
 /* ---------- Render ---------- */
@@ -504,7 +537,7 @@ function render(){
     </div>${c.note?`<div class="notes">${esc(c.note)}</div>`:""}`:"";
     return `<article class="card sess">
       <div class="top"><span class="name">${esc(s.spot)}</span>${st}</div>
-      <div class="sub">${fmtDate(s.date)} · ${esc(s.start)} · ${s.hours} h</div>
+      <div class="sub">${s.entrant?`<span class="who">${esc(s.entrant)}</span> · `:""}${fmtDate(s.date)} · ${esc(s.start)} · ${s.hours} h</div>
       <div class="lr">
         <div style="--c:var(--left)"><b>Lefts</b> ${starStr(s.lefts)}${s.lefts.type?" · "+esc(s.lefts.type):""}</div>
         <div style="--c:var(--right)"><b>Rights</b> ${starStr(s.rights)}${s.rights.type?" · "+esc(s.rights.type):""}</div>
@@ -512,6 +545,8 @@ function render(){
       ${condHtml}
       ${s.notes?`<div class="notes">${esc(s.notes)}</div>`:""}
       ${s.debrief?`<div class="notes">Debrief: ${esc(s.debrief.beers)} beer${s.debrief.beers==1?"":"s"}${s.debrief.narcotics?" · narcotics"+(s.debrief.comment?": "+esc(s.debrief.comment):""):""}</div>`:""}
+      ${s.photos&&s.photos.length?`<div class="thumbs">${s.photos.map(u=>{const m=u.match(/\/d\/([\w-]+)/);const fid=m?m[1]:"";return fid?`<a href="https://drive.google.com/file/d/${esc(fid)}/view" target="_blank" rel="noopener"><img loading="lazy" alt="Session photo" src="https://drive.google.com/thumbnail?id=${esc(fid)}&sz=w400"></a>`:""}).join("")}</div>`:""}
+      ${s.sheetRow?`<div class="actions"><label class="ghost" style="display:inline-flex;align-items:center;cursor:pointer;text-transform:none;letter-spacing:0;font-size:15px;font-weight:400;color:var(--ink)">Add photos<input type="file" accept="image/*" multiple data-photos="${esc(s.id)}" hidden></label></div>`:""}
       ${s.sheetRow?'':'<div class="actions"><span class="sub" style="margin-right:auto">Not in your Swell journal yet</span><button class="ghost" type="button" data-push="1">Retry</button></div>'}
     </article>`}).join("");
   renderInsights();
@@ -585,6 +620,14 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
 (function(){const sp=$("#splash");let done=false;const hide=()=>{if(done)return;done=true;sp.classList.add("gone");setTimeout(()=>sp.remove(),600);};
   $("#enter").addEventListener("click",hide);$("#enter").focus({preventScroll:true});})();
 $("#sheetrefresh").onclick=()=>loadSheet();
+try{$("#entrant").value=localStorage.getItem(NAME_KEY)||""}catch(e){}
+$("#photos").addEventListener("change",()=>{const pv=$("#photoPrev");pv.textContent="";
+  [...$("#photos").files].forEach(f=>{const sp=document.createElement("span");const im=document.createElement("img");im.alt="";im.src=URL.createObjectURL(f);sp.append(im);pv.append(sp);});});
+$("#list").addEventListener("change",async e=>{const inp=e.target.closest("input[data-photos]");if(!inp||!inp.files.length)return;
+  const st=$("#sheetmsg");const files=[...inp.files];
+  const r=await uploadPhotos(inp.dataset.photos,files,t=>{st.textContent=t;st.className="msg"});
+  inp.value="";await loadSheet();
+  st.textContent=r.failed?`${r.ok} uploaded, ${r.failed} failed – check your connection and try again.`:`Added ${r.ok} photo${r.ok>1?"s":""}.`;st.className="msg "+(r.failed?"err":"ok");});
 $("#cfgUrl").value=cfg.url;$("#cfgKey").value=cfg.key;
 if(REPO_CFG)$("#cfgNote").textContent="Already connected through the app's config.js, so there's nothing to set up here. Only change these to use a different sheet on this phone.";
 $("#cfgSave").onclick=async()=>{
