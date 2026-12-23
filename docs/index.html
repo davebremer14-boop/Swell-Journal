@@ -2,6 +2,7 @@
 <html lang="en-AU">
 <head>
 <meta charset="utf-8">
+<script src="config.js"></script>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#0f6b6f">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -220,7 +221,7 @@ details summary{cursor:pointer;font-weight:600;color:var(--accent)}
     </div>
       <div class="card" id="settings">
       <h2>Settings</h2>
-      <p class="sub" style="margin:0">Connect this app to your Swell journal Google Sheet. The README explains where to find both values.</p>
+      <p class="sub" style="margin:0" id="cfgNote">Connect this app to your Swell journal Google Sheet. The README explains where to find both values.</p>
       <div class="field"><label for="cfgUrl">Sheet web app URL</label><input id="cfgUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></div>
       <div class="field"><label for="cfgKey">App key</label><input id="cfgKey" type="password" autocomplete="off"></div>
       <div class="actions" style="justify-content:flex-start;align-items:center;flex-wrap:wrap"><button class="ghost" type="button" id="cfgSave">Save and test</button><span class="msg" id="cfgMsg" role="status"></span></div>
@@ -372,8 +373,10 @@ resetForm();
 
 /* ---------- Data: your Google Sheet, via the Apps Script web app ---------- */
 const CFG_KEY="swelljournal.cfg", Q_KEY="swelljournal.queue";
-let cfg={url:"",key:""};
-try{cfg=Object.assign(cfg,JSON.parse(localStorage.getItem(CFG_KEY)||"{}"))}catch(e){}
+const REPO_CFG=(window.SWELL_JOURNAL_CONFIG&&window.SWELL_JOURNAL_CONFIG.url)?window.SWELL_JOURNAL_CONFIG:null;
+let cfg={url:REPO_CFG?REPO_CFG.url:"",key:REPO_CFG?(REPO_CFG.key||""):""};
+// a phone can still override the repo settings from Insights → Settings
+try{const saved=JSON.parse(localStorage.getItem(CFG_KEY)||"{}");if(saved.url)cfg=Object.assign(cfg,saved)}catch(e){}
 let queue=[];try{queue=JSON.parse(localStorage.getItem(Q_KEY)||"[]")}catch(e){}
 const saveQ=()=>{try{localStorage.setItem(Q_KEY,JSON.stringify(queue))}catch(e){}};
 let sheetSessions=[], sessions=[];
@@ -583,6 +586,7 @@ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
   $("#enter").addEventListener("click",hide);$("#enter").focus({preventScroll:true});})();
 $("#sheetrefresh").onclick=()=>loadSheet();
 $("#cfgUrl").value=cfg.url;$("#cfgKey").value=cfg.key;
+if(REPO_CFG)$("#cfgNote").textContent="Already connected through the app's config.js, so there's nothing to set up here. Only change these to use a different sheet on this phone.";
 $("#cfgSave").onclick=async()=>{
   const u=$("#cfgUrl").value.trim(),k=$("#cfgKey").value.trim(),m=$("#cfgMsg");
   if(!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(u)){m.textContent="That doesn't look like an Apps Script web app URL (it ends in /exec).";m.className="msg err";return}
