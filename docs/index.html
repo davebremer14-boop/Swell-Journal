@@ -421,15 +421,15 @@ async function queuePhotos(sessionId,files,progress){
     const data=await shrink(f);const base=(f.name&&!/^image\.(jpe?g|png|heic)$/i.test(f.name)?f.name:"photo").replace(/\.[^.]+$/,"");
     await PDB.put({key:newId(),sessionId,name:base+".jpg",data,added:Date.now()});}
   await refreshPhotoQueue();}
-let photosBusy=false;
+let photosBusy=false,photoErr="";
 async function flushPhotos(progress){
   if(photosBusy)return {ok:0,failed:0};photosBusy=true;let ok=0,failed=0;
   try{await refreshPhotoQueue();const inSheet=new Set(sheetSessions.map(s=>s.id));const waitingRows=new Set(queue.map(q=>q.id));
     const todo=photoQueue.filter(p=>!waitingRows.has(p.sessionId));
     for(let i=0;i<todo.length;i++){const p=todo[i];progress&&progress(`Uploading photo ${i+1} of ${todo.length}…`);
       try{await api("photo",{id:p.sessionId,name:p.name,mime:"image/jpeg",data:p.data});await PDB.del(p.key);ok++;}
-      catch(e){failed++;if(/not_configured|Failed to fetch|NetworkError|Load failed/i.test(String(e&&e.message)))break;}}
-    await refreshPhotoQueue();}finally{photosBusy=false}
+      catch(e){failed++;photoErr=String(e&&e.message||e);if(/not_configured|Failed to fetch|NetworkError|Load failed/i.test(String(e&&e.message)))break;}}
+    if(!failed)photoErr="";await refreshPhotoQueue();}finally{photosBusy=false}
   return {ok,failed};}
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const msg=(t,cls)=>{const m=$("#msg");m.textContent=t;m.className="msg "+(cls||"")};
@@ -662,7 +662,14 @@ $("#list").addEventListener("change",async e=>{const inp=e.target.closest("input
   await queuePhotos(inp.dataset.photos,files,t=>{st.textContent=t;st.className="msg"});render();
   const r=await flushPhotos(t=>{st.textContent=t;st.className="msg"});
   if(r.ok)await loadSheet();
-  st.textContent=r.failed||(!r.ok&&files.length)?`Photos saved on this phone and waiting to upload – they'll go automatically when there's signal.`:`Added ${r.ok} photo${r.ok>1?"s":""}.`;st.className="msg "+(r.failed?"err":"ok");});
+  st.textContent=r.failed||(!r.ok&&files.length)?`Photos saved on this phone and waiting to upload. ${photoHelp()}`:`Added ${r.ok} photo${r.ok>1?"s":""}.`;st.className="msg "+(r.failed?"err":"ok");});
+function photoHelp(){const e=photoErr;
+  if(!e)return "They'll go automatically when there's signal.";
+  if(/unknown action/i.test(e))return "Your sheet's script is an older version without photo support: paste the latest Code.gs into Apps Script, then Deploy → Manage deployments → Edit → New version.";
+  if(/DriveApp|permission|authori[sz]/i.test(e))return "Your sheet's script needs permission to use Google Drive: in Apps Script run setupWebApp once and click Allow, then deploy a new version.";
+  if(/not in the sheet yet/i.test(e))return "The session hasn't reached the sheet yet; the photos will follow it.";
+  if(/too large/i.test(e))return "A photo was too large to upload.";
+  return "The sheet said: "+e.slice(0,160);}
 $("#cfgUrl").value=cfg.url;$("#cfgKey").value=cfg.key;
 if(REPO_CFG)$("#cfgNote").textContent="Already connected through the app's config.js, so there's nothing to set up here. Only change these to use a different sheet on this phone.";
 $("#cfgSave").onclick=async()=>{
@@ -673,7 +680,8 @@ $("#cfgSave").onclick=async()=>{
   try{const j=await api("ping");m.textContent="Connected to "+(j.sheet||"your sheet")+".";m.className="msg ok";await flushQueue();loadSheet();}
   catch(e){m.textContent=errMsg(e);m.className="msg err";}
 };
-(async()=>{await refreshPhotoQueue();await flushQueue();await loadSheet();const r=await flushPhotos();if(r.ok)loadSheet();})();
+(async()=>{await refreshPhotoQueue();await flushQueue();await loadSheet();const r=await flushPhotos();if(r.ok)await loadSheet();
+  if(r.failed){const st=$("#sheetmsg");st.textContent=`${photoQueue.length} photo${photoQueue.length>1?"s are":" is"} waiting to upload. ${photoHelp()}`;st.className="msg err";}})();
 const h=location.hash.slice(1);if(["sessions","insights"].includes(h))document.querySelector(`nav button[data-v="${h}"]`).click();
 </script>
 </body>
